@@ -62,6 +62,12 @@ struct AppState {
     Gdiplus::RectF sugDownBtnRect;
 
     Trie& activeDictionary() { return currentLang == LANG_VI ? dictionaryVi : dictionaryEn; }
+    int visibleSuggestionCount() const {
+        int total = static_cast<int>(suggestions.size());
+        int shown = static_cast<int>(suggestionRects.size());
+        if (shown > 0 && shown < total) return shown;
+        return total;
+    }
 
     ToolbarButton buttons[BTN_COUNT];
     int hoveredButton = -1;
@@ -1084,8 +1090,8 @@ void RenderWindow(HWND hwnd, HDC hdc) {
                                  Gdiplus::Color(255, 165, 180, 252), 1.2f);
         Gdiplus::RectF hintTextRect(hintBox.X + 10.0f, hintBox.Y + 10.0f, hintBox.Width - 20.0f, 56.0f);
         std::wstring hintMsg = (g_app.currentLang == LANG_VI)
-            ? L"Gõ tiếng Việt để gợi ý từ (Alt+↑/↓ đổi từ, Tab chèn nối tiếp)"
-            : L"Gõ từ 2 chữ cái tiếng Anh để gợi ý từ (Alt+↑/↓ đổi từ, Tab chèn)";
+            ? L"Gõ tiếng Việt để gợi ý từ (Ctrl+↑/↓ đổi từ, Tab chèn nối tiếp)"
+            : L"Gõ từ 2 chữ cái tiếng Anh để gợi ý từ (Ctrl+↑/↓ đổi từ, Tab chèn)";
         g.DrawString(hintMsg.c_str(),
                      -1, &sideSubFont, hintTextRect, nullptr, &subBrush);
     } else if (g_app.suggestions.empty()) {
@@ -1100,6 +1106,15 @@ void RenderWindow(HWND hwnd, HDC hdc) {
         Gdiplus::StringFormat leftCenterFmt;
         leftCenterFmt.SetAlignment(Gdiplus::StringAlignmentNear);
         leftCenterFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
+        int maxVisible = 0;
+        for (float probeY = itemY; maxVisible < static_cast<int>(g_app.suggestions.size()); ++maxVisible) {
+            if (probeY + itemH > g_app.sidebarCardRect.GetBottom() - 12.0f) break;
+            probeY += itemH + 6.0f;
+        }
+        if (maxVisible > 0 && g_app.selectedSuggestion >= maxVisible) {
+            g_app.selectedSuggestion = maxVisible - 1;
+        }
 
         for (size_t i = 0; i < g_app.suggestions.size(); ++i) {
             if (itemY + itemH > g_app.sidebarCardRect.GetBottom() - 12.0f) break;
@@ -1410,14 +1425,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            if (g_app.sugUpBtnRect.Contains(mx, my) && !g_app.suggestions.empty()) {
-                int n = static_cast<int>(g_app.suggestions.size());
+            if (g_app.sugUpBtnRect.Contains(mx, my) && g_app.visibleSuggestionCount() > 0) {
+                int n = g_app.visibleSuggestionCount();
                 g_app.selectedSuggestion = (g_app.selectedSuggestion - 1 + n) % n;
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            if (g_app.sugDownBtnRect.Contains(mx, my) && !g_app.suggestions.empty()) {
-                int n = static_cast<int>(g_app.suggestions.size());
+            if (g_app.sugDownBtnRect.Contains(mx, my) && g_app.visibleSuggestionCount() > 0) {
+                int n = g_app.visibleSuggestionCount();
                 g_app.selectedSuggestion = (g_app.selectedSuggestion + 1) % n;
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
@@ -1482,20 +1497,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
 
-        case WM_SYSKEYDOWN: {
-            if (!g_app.suggestions.empty() && (wParam == VK_UP || wParam == VK_DOWN)) {
-                int n = static_cast<int>(g_app.suggestions.size());
-                if (wParam == VK_UP) {
-                    g_app.selectedSuggestion = (g_app.selectedSuggestion - 1 + n) % n;
-                } else {
-                    g_app.selectedSuggestion = (g_app.selectedSuggestion + 1) % n;
-                }
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            return DefWindowProcW(hwnd, uMsg, wParam, lParam);
-        }
-
         case WM_KEYDOWN: {
             bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -1519,6 +1520,20 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                         UpdateAutocomplete();
                         g_app.statusMessage = (g_app.currentLang == LANG_VI) ? L"Đã chuyển gợi ý: Tiếng Việt" : L"Đã chuyển gợi ý: Tiếng Anh";
                         InvalidateRect(hwnd, nullptr, FALSE);
+                        return 0;
+                    case VK_UP:
+                        if (g_app.visibleSuggestionCount() > 0) {
+                            int n = g_app.visibleSuggestionCount();
+                            g_app.selectedSuggestion = (g_app.selectedSuggestion - 1 + n) % n;
+                            InvalidateRect(hwnd, nullptr, FALSE);
+                        }
+                        return 0;
+                    case VK_DOWN:
+                        if (g_app.visibleSuggestionCount() > 0) {
+                            int n = g_app.visibleSuggestionCount();
+                            g_app.selectedSuggestion = (g_app.selectedSuggestion + 1) % n;
+                            InvalidateRect(hwnd, nullptr, FALSE);
+                        }
                         return 0;
                 }
             }
